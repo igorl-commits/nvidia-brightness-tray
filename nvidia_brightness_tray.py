@@ -26,6 +26,7 @@ import threading
 import ctypes
 from ctypes import wintypes
 import struct
+import array
 import time
 import json
 import os
@@ -139,14 +140,16 @@ def _compute_ramp(brightness_pct: int, warmth_pct: int = 0) -> bytes:
     green_scale = 1.0 - 0.20 * (warmth_pct / 100.0)
     blue_scale = 1.0 - 0.55 * (warmth_pct / 100.0)
     channel_scales = (1.0, green_scale, blue_scale)  # R, G, B order
-    # Ramp is 3 channels × 256 × 2 bytes (little-endian uint16)
-    data = b""
+    buf = array.array("H")
     for cs in channel_scales:
         for i in range(256):
-            val = int(i * b_scale * cs * 257)   # 257 = 65535/255
-            val = max(0, min(65535, val))
-            data += struct.pack("<H", val)
-    return data
+            val = int(i * b_scale * cs * 257)  # 257 = 65535/255
+            if val < 0:
+                val = 0
+            elif val > 65535:
+                val = 65535
+            buf.append(val)
+    return buf.tobytes()
 
 def set_brightness(brightness_pct: int, warmth_pct: int = 0) -> bool:
     """Apply brightness + warmth via GDI gamma ramp. Returns True on success."""
