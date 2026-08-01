@@ -110,6 +110,28 @@ def _build_hotkey_table(on_brighter, on_dimmer):
 SETTINGS_DIR = os.path.join(os.environ.get("APPDATA", ""), "NvidiaBrightnessTray")
 SETTINGS_PATH = os.path.join(SETTINGS_DIR, "settings.json")
 _settings_lock = threading.RLock()
+
+# ─── CONSOLE LOGGING ──────────────────────────────────────────────────────────
+# pythonw has no console; pytest stdout is usually not a tty. Gate prints so
+# pythonw stays silent and interactive `python` still shows diagnostics.
+
+def _console_attached() -> bool:
+    try:
+        return sys.stdout is not None and sys.stdout.isatty()
+    except Exception:
+        return False
+
+
+def _log(msg: str) -> None:
+    if _console_attached():
+        print(msg)
+
+
+def _log_exc(prefix: str, exc: BaseException) -> None:
+    if _console_attached():
+        print(f"{prefix}: {exc}")
+
+
 _instance_mutex = None
 
 # ─── GAMMA / BRIGHTNESS VIA GDI ──────────────────────────────────────────────
@@ -175,7 +197,8 @@ def _load_settings(default_brightness: int = 91, default_warmth: int = 0):
             b = int(data.get("brightness", default_brightness))
             w = int(data.get("warmth", default_warmth))
             return max(10, min(100, b)), max(0, min(100, w))
-        except Exception:
+        except Exception as e:
+            _log_exc("settings load failed", e)
             return default_brightness, default_warmth
 
 
@@ -186,7 +209,8 @@ def _write_settings_raw_unlocked(data: dict) -> None:
         with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(data, f)
         os.replace(temp_path, SETTINGS_PATH)
-    except Exception:
+    except Exception as e:
+        _log_exc("settings write failed", e)
         try:
             os.remove(temp_path)
         except OSError:
@@ -405,7 +429,7 @@ def _start_power_event_listener(on_resume_callback, hotkey_table=None):
             if user32.RegisterHotKey(hwnd, hk_id, mods, vk):
                 registered.append(hk_id)
         if hotkey_table:
-            print(f"Hotkeys registered: {len(registered)}/{len(hotkey_table)} combos")
+            _log(f"Hotkeys registered: {len(registered)}/{len(hotkey_table)} combos")
 
         try:
             msg_obj = MSG()
@@ -441,7 +465,7 @@ def _enable_system_theme_menus() -> None:
         flush_menu_themes.restype = None
         flush_menu_themes()
     except Exception as e:
-        print(f"Could not enable system-theme menus: {e}")
+        _log_exc("Could not enable system-theme menus", e)
 
 
 # ─── TRAY ICON ────────────────────────────────────────────────────────────────
@@ -652,9 +676,9 @@ def enable_autostart() -> None:
         import subprocess
         subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True,
                        capture_output=True)
-        print(f"Auto-start enabled: {lnk_path}")
+        _log(f"Auto-start enabled: {lnk_path}")
     except Exception as e:
-        print(f"Could not enable auto-start: {e}")
+        _log_exc("Could not enable auto-start", e)
 
 
 def disable_autostart() -> None:
@@ -663,9 +687,9 @@ def disable_autostart() -> None:
     try:
         if os.path.exists(lnk_path):
             os.remove(lnk_path)
-            print(f"Auto-start disabled: {lnk_path}")
+            _log(f"Auto-start disabled: {lnk_path}")
     except Exception as e:
-        print(f"Could not disable auto-start: {e}")
+        _log_exc("Could not disable auto-start", e)
 
 
 if __name__ == "__main__":

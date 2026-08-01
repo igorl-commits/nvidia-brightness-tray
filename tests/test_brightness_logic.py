@@ -142,3 +142,26 @@ def test_mode_from_warmth():
     assert app.mode_from_warmth(100) == "Night"
     assert app.mode_from_warmth(-5) == "Day"   # clamp to 0
     assert app.mode_from_warmth(999) == "Night"  # clamp to 100
+
+
+# ─── CONSOLE LOGGING ─────────────────────────────────────────────────────────
+
+def test_log_writes_when_console_attached(monkeypatch, capsys):
+    monkeypatch.setattr(app, "_console_attached", lambda: True)
+    app._log("hello-tray")
+    assert "hello-tray" in capsys.readouterr().out
+
+
+def test_log_silent_without_console(monkeypatch, capsys):
+    monkeypatch.setattr(app, "_console_attached", lambda: False)
+    app._log("secret")
+    assert capsys.readouterr().out == ""
+
+
+def test_log_exc_includes_prefix_and_error(monkeypatch, capsys):
+    monkeypatch.setattr(app, "_console_attached", lambda: True)
+    app._log_exc("save failed", RuntimeError("disk"))
+    out = capsys.readouterr().out
+    assert "save failed" in out
+    assert "disk" in out
+
