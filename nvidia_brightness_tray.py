@@ -483,14 +483,16 @@ class BrightnessApp:
                     warmth = self.warmth
                     self._last_apply_ok = set_brightness(brightness, warmth)
                     if self._last_apply_ok:
+                        mode = mode_from_warmth(warmth)
                         self.icon.title = (
-                            f"NVIDIA Brightness: {brightness}% · warm {warmth}% ✓"
+                            f"{mode} · {brightness}% · warm {warmth}% ✓"
                         )
                         return
                 time.sleep(0.5)
             with self._state_lock:
+                mode = mode_from_warmth(self.warmth)
                 self.icon.title = (
-                    f"NVIDIA Brightness: {self.brightness}% · "
+                    f"{mode} · {self.brightness}% · "
                     f"warm {self.warmth}% ✗ GDI failed"
                 )
         finally:
@@ -506,7 +508,7 @@ class BrightnessApp:
         def on_quit(icon, item):
             icon.stop()
 
-        BRIGHTNESS_STEPS = list(range(100, 0, -10))  # 100,90,...,10
+        BRIGHTNESS_STEPS = list(range(100, 0, -10))
         WARMTH_PRESETS = [("Off", 0), ("Low", 25), ("Medium", 50),
                           ("High", 75), ("Max", 100)]
 
@@ -516,42 +518,74 @@ class BrightnessApp:
         def make_w_handler(val):
             return lambda i, it: self._apply(warmth=val)
 
+        def make_preset_handler(b, w):
+            return lambda i, it: self._apply(brightness=b, warmth=w)
+
         brightness_items = [
-            item(f"{v}%", make_b_handler(v),
-                 checked=lambda it, v=v: round(self.brightness / 10) * 10 == v,
-                 radio=True)
+            item(
+                f"{v}%",
+                make_b_handler(v),
+                checked=lambda it, v=v: nearest_brightness_step(self.brightness) == v,
+                radio=True,
+            )
             for v in BRIGHTNESS_STEPS
         ]
         warmth_items = [
-            item(f"{label} ({v}%)", make_w_handler(v),
-                 checked=lambda it, v=v: self.warmth == v,
-                 radio=True)
+            item(
+                f"{label} ({v}%)",
+                make_w_handler(v),
+                checked=lambda it, v=v: self.warmth == v,
+                radio=True,
+            )
             for label, v in WARMTH_PRESETS
+        ]
+        preset_items = [
+            item(
+                name,
+                make_preset_handler(pb, pw),
+                checked=lambda it, n=name: matching_preset(self.brightness, self.warmth) == n,
+                radio=True,
+            )
+            for name, pb, pw in PRESETS
         ]
 
         menu = pystray.Menu(
             item("☀ Brightness", pystray.Menu(*brightness_items)),
             item("🌅 Warmth", pystray.Menu(*warmth_items)),
             pystray.Menu.SEPARATOR,
-            item(lambda _: f"Current: {self.brightness}% · warm {self.warmth}%",
-                 lambda i, it: None, enabled=False),
+            *preset_items,
+            pystray.Menu.SEPARATOR,
+            item(
+                lambda _: f"Current: {self.brightness}% · warm {self.warmth}%",
+                lambda i, it: None,
+                enabled=False,
+            ),
             pystray.Menu.SEPARATOR,
             item("Brighter  (Ctrl+Alt +)", lambda i, it: self._step(+STEP)),
             item("Dimmer    (Ctrl+Alt -)", lambda i, it: self._step(-STEP)),
-            item("Reset display (100%, no warmth)",
-                 lambda i, it: self._apply(brightness=100, warmth=0)),
+            item(
+                "Reset display (100%, no warmth)",
+                lambda i, it: self._apply(brightness=100, warmth=0),
+            ),
             pystray.Menu.SEPARATOR,
-            item("Start with Windows", self._toggle_autostart,
-                 checked=lambda it: is_autostart_enabled()),
+            item(
+                "Start with Windows",
+                self._toggle_autostart,
+                checked=lambda it: is_autostart_enabled(),
+            ),
+            # default=True → Windows left-click activates this action
+            item(
+                "Toggle Day/Night",
+                self._toggle_day_night,
+                default=True,
+                visible=False,
+            ),
             item("Quit", on_quit),
         )
 
-        return pystray.Icon(
-            "nvidia_brightness",
-            img,
-            f"NVIDIA Brightness: {self.brightness}% · warm {self.warmth}%",
-            menu,
-        )
+        mode = mode_from_warmth(self.warmth)
+        title = f"{mode} · {self.brightness}% · warm {self.warmth}%"
+        return pystray.Icon("nvidia_brightness", img, title, menu)
 
     def _apply(self, brightness=None, warmth=None):
         with self._state_lock:
@@ -565,13 +599,25 @@ class BrightnessApp:
     def _commit_state_locked(self):
         _save_settings(self.brightness, self.warmth)
         status = "✓" if self._last_apply_ok else "✗ GDI failed"
+        mode = mode_from_warmth(self.warmth)
         self.icon.icon = self._make_icon_image(self.brightness, self.warmth)
-        self.icon.title = f"NVIDIA Brightness: {self.brightness}% · warm {self.warmth}% {status}"
+        self.icon.title = (
+            f"{mode} · {self.brightness}% · warm {self.warmth}% {status}"
+        )
         try:
             self.icon.update_menu()
         except Exception:
             pass
         print(f"Brightness → {self.brightness}%  Warmth → {self.warmth}% ({status})")
+
+    def _toggle_day_night(self, icon=None, item=None):
+        """Left-click / default action: jump to full Day or Night preset."""
+        with self._state_lock:
+            warmth = self.warmth
+        if mode_from_warmth(warmth) == "Night":
+            self._apply(brightness=100, warmth=0)
+        else:
+            self._apply(brightness=80, warmth=25)
 
     def _step(self, delta: int):
         with self._state_lock:
