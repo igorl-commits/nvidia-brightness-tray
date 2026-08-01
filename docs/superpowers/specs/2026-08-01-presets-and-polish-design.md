@@ -1,7 +1,7 @@
 # NVIDIA Brightness Tray — Presets & Polish
 
 **Date:** 2026-08-01  
-**Status:** Draft (revised — awaiting re-approval)  
+**Status:** Approved
 **Scope:** Extend `nvidia_brightness_tray.py` in place. No slider UI.
 
 ## Goal

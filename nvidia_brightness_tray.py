@@ -1,10 +1,12 @@
 """
 NVIDIA Brightness Tray App
 --------------------------
-Sits in system tray, lets you adjust display brightness and color
-temperature (warmth) via menu presets and hotkeys — no Control Panel
-needed. Re-applies the gamma ramp after sleep/resume and display changes
-(e.g. exiting fullscreen games).
+Sits in the system tray and adjusts display brightness and color
+temperature (warmth) with Day/Night presets, menu steps, and hotkeys —
+no Control Panel needed. The tray icon is a sun when warmth is 0 and a
+moon when warmth is not 0. Left-click toggles Day ↔ Night. There is no
+slider window. The app re-applies the gamma ramp after sleep/resume and
+display changes (e.g. exiting fullscreen games).
 
 Hotkeys are registered with the Win32 RegisterHotKey API (Ctrl+Alt +/-),
 which is owned by the OS and survives sleep/resume — unlike a low-level

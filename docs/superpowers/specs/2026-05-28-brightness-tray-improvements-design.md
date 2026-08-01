@@ -1,3 +1,5 @@
+> **Status (2026-08-01):** Slider UI cancelled. Tray percentage icon superseded by sun/moon from warmth. See `docs/superpowers/specs/2026-08-01-presets-and-polish-design.md`.
+
 # NVIDIA Brightness Tray — Usability & Functionality Improvements
 
 **Date:** 2026-05-28

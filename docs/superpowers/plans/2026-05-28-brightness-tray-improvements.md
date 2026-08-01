@@ -1,3 +1,5 @@
+> **Status (2026-08-01):** Slider UI cancelled. Tray percentage icon superseded by sun/moon from warmth. See `docs/superpowers/specs/2026-08-01-presets-and-polish-design.md`.
+
 # Brightness Tray Improvements Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
