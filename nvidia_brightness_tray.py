@@ -30,11 +30,13 @@ import array
 import time
 import json
 import os
+import math
+
 
 try:
     import pystray
     from pystray import MenuItem as item
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
 except ImportError:
     print("Missing deps. Run: pip install pystray pillow")
     sys.exit(1)
@@ -228,18 +230,13 @@ def _save_settings(brightness: int, warmth: int) -> None:
 
 def _make_tray_icon_image(brightness: int, warmth: int = 0) -> "Image.Image":
     """
-    Generate the 64×64 tray icon.
-
-    - Large brightness percentage as primary signal (legacy behavior preserved).
-    - Thin amber bar at bottom appears only when warmth > 0 (secondary, calm indicator).
-    - Number color warms slightly toward amber as warmth increases.
-    Pure function — no side effects, fully unit-testable.
+    64×64 tray icon: sun when warmth==0 (Day mode), moon when warmth!=0 (Night).
+    No percentage digits. Brightness does not choose the glyph.
     """
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # Dark rounded background with subtle border for polish
     draw.rounded_rectangle(
         [1, 1, 62, 62],
         radius=11,
@@ -248,41 +245,35 @@ def _make_tray_icon_image(brightness: int, warmth: int = 0) -> "Image.Image":
         width=1,
     )
 
-    # Brightness number (tuned size for good legibility at tray scale)
-    try:
-        font = ImageFont.truetype("arialbd.ttf", 28)
-    except Exception:
-        try:
-            font = ImageFont.truetype("arial.ttf", 28)
-        except Exception:
-            font = ImageFont.load_default()
+    mode = mode_from_warmth(warmth)
+    cx, cy = 32, 32
 
-    text = str(brightness)
-    bbox = draw.textbbox((0, 0), text, font=font)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
-    tx = (size - tw) // 2 - bbox[0]
-    ty = (size - th) // 2 - bbox[1] - 2  # minor optical centering adjustment
-
-    # Gentle color shift toward warm amber as warmth rises (secondary cue)
-    r = int(90 + (warmth * 0.85))
-    g = int(215 - (warmth * 0.65))
-    number_color = (max(60, min(255, r)), max(110, min(255, g)), 70, 255)
-    draw.text((tx, ty), text, fill=number_color, font=font)
-
-    # Warmth indicator — thin bottom bar, only visible when active
-    if warmth > 0:
-        bar_y = 52
-        bar_h = 5
-        track_color = (18, 18, 18, 255)
-        fill_color = (255, 165, 50, 255)  # warm amber
-
-        draw.rounded_rectangle([6, bar_y, 57, bar_y + bar_h], radius=2, fill=track_color)
-        fill_w = int((warmth / 100.0) * 51)
-        if fill_w > 2:
-            draw.rounded_rectangle([6, bar_y, 6 + fill_w, bar_y + bar_h], radius=2, fill=fill_color)
+    if mode == "Day":
+        # Cool sun disk + short rays
+        sun = (255, 220, 90, 255)
+        ray = (255, 200, 70, 255)
+        radius = 12
+        draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=sun)
+        for ang_deg in range(0, 360, 45):
+            ang = math.radians(ang_deg)
+            x0 = cx + int(math.cos(ang) * (radius + 3))
+            y0 = cy + int(math.sin(ang) * (radius + 3))
+            x1 = cx + int(math.cos(ang) * (radius + 10))
+            y1 = cy + int(math.sin(ang) * (radius + 10))
+            draw.line([(x0, y0), (x1, y1)], fill=ray, width=3)
+    else:
+        # Amber crescent: full moon disk minus offset disk
+        moon = (255, 190, 90, 255)
+        radius = 14
+        draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=moon)
+        # Cutout toward upper-right to form crescent
+        cut = (26, 26, 26, 245)
+        ox, oy = cx + 6, cy - 4
+        cr = 12
+        draw.ellipse([ox - cr, oy - cr, ox + cr, oy + cr], fill=cut)
 
     return img
+
 
 
 # ─── POWER RESUME HANDLING (RE-APPLY GAMMA RAMP) ──────────────────────────────

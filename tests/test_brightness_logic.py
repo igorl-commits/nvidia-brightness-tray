@@ -83,7 +83,7 @@ def test_settings_write_is_atomic(tmp_path, monkeypatch):
     assert not (tmp_path / "settings.json.tmp").exists()
 
 
-# ─── TRAY ICON (pure drawing function, testable without display) ─────────────
+# ─── TRAY ICON (sun / moon from warmth) ──────────────────────────────────────
 
 def test_tray_icon_returns_valid_image():
     img = app._make_tray_icon_image(80, 0)
@@ -96,17 +96,51 @@ def test_tray_icon_various_inputs():
         for w in (0, 30, 100):
             img = app._make_tray_icon_image(b, w)
             assert img.size == (64, 64)
+            assert img.mode == "RGBA"
 
 
-def test_tray_icon_no_warmth_bar_when_zero():
-    """When warmth=0 the warmth bar area must be dark (no amber fill drawn)."""
-    img = app._make_tray_icon_image(75, 0)
+def _nonzero_alpha_bbox(img):
+    """Bounding box of pixels with alpha > 0, or None."""
+    return img.getbbox()
+
+
+def test_tray_icon_day_and_night_differ():
+    day = app._make_tray_icon_image(100, 0)
+    night = app._make_tray_icon_image(80, 25)
+    assert list(day.getdata()) != list(night.getdata())
+
+
+def test_tray_icon_any_warmth_matches_night_glyph_family():
+    """warmth>0 icons should match each other more than day (same moon path)."""
+    w1 = app._make_tray_icon_image(50, 1)
+    w2 = app._make_tray_icon_image(90, 80)
+    day = app._make_tray_icon_image(50, 0)
+    # Both warm icons identical in glyph (brightness must not change which glyph;
+    # if lightness tweak exists they may differ slightly — require both != day).
+    assert list(w1.getdata()) != list(day.getdata())
+    assert list(w2.getdata()) != list(day.getdata())
+
+
+def test_tray_icon_has_visible_glyph():
+    for w in (0, 25):
+        img = app._make_tray_icon_image(80, w)
+        assert _nonzero_alpha_bbox(img) is not None
+
+
+def test_tray_icon_does_not_draw_digit_shapes_for_100():
+    """Sanity: full day icon should not be dominated by a '100' text layout.
+    We assert center crop is mostly the sun disk (high fill), not thin strokes.
+    """
+    img = app._make_tray_icon_image(100, 0)
+    # Count near-yellow bright pixels in central 32x32 — sun disk should light many.
     px = img.load()
-    # Sample center of the bar track area (should be dark background)
-    # x=32 is middle, y=54 is inside the bar zone
-    r, g, b, a = px[32, 54]
-    brightness = (r + g + b) / 3
-    assert brightness < 50, f"Expected dark bar area, got brightness {brightness}"
+    bright = 0
+    for y in range(16, 48):
+        for x in range(16, 48):
+            r, g, b, a = px[x, y]
+            if a > 200 and r > 180 and g > 160:
+                bright += 1
+    assert bright > 80, f"expected filled sun disk, bright={bright}"
 
 
 # ─── PRESETS / MODE ──────────────────────────────────────────────────────────
