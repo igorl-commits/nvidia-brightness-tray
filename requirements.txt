@@ -1,2 +1,2 @@
-pystray
-Pillow
+pystray>=0.19.5
+Pillow>=10.0.0

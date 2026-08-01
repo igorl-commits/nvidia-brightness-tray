@@ -1,10 +1,12 @@
 """
 NVIDIA Brightness Tray App
 --------------------------
-Sits in system tray, lets you adjust display brightness and color
-temperature (warmth) via menu presets and hotkeys — no Control Panel
-needed. Re-applies the gamma ramp after sleep/resume and display changes
-(e.g. exiting fullscreen games).
+Sits in the system tray and adjusts display brightness and color
+temperature (warmth) with Day/Night presets, menu steps, and hotkeys —
+no Control Panel needed. The tray icon is a sun when warmth is 0 and a
+moon when warmth is not 0. Left-click toggles Day ↔ Night. There is no
+slider window. The app re-applies the gamma ramp after sleep/resume and
+display changes (e.g. exiting fullscreen games).
 
 Hotkeys are registered with the Win32 RegisterHotKey API (Ctrl+Alt +/-),
 which is owned by the OS and survives sleep/resume — unlike a low-level
@@ -26,14 +28,17 @@ import threading
 import ctypes
 from ctypes import wintypes
 import struct
+import array
 import time
 import json
 import os
+import math
+
 
 try:
     import pystray
     from pystray import MenuItem as item
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
 except ImportError:
     print("Missing deps. Run: pip install pystray pillow")
     sys.exit(1)
@@ -42,6 +47,37 @@ except ImportError:
 # ─── CONFIG ───────────────────────────────────────────────────────────────────
 
 STEP = 10
+
+PRESETS = (
+    ("Day", 100, 0),
+    ("Night", 80, 25),
+)
+
+
+def nearest_brightness_step(brightness: int, step: int = STEP) -> int:
+    """Clamp brightness to 10..100, snap to nearest step for menu radios."""
+    b = max(10, min(100, int(brightness)))
+    step = max(1, int(step))
+    # Snap within 10..100 inclusive
+    snapped = int(round(b / step) * step)
+    return max(10, min(100, snapped))
+
+
+def matching_preset(brightness: int, warmth: int):
+    """Exact pair match → 'Day' / 'Night' / None."""
+    b = max(10, min(100, int(brightness)))
+    w = max(0, min(100, int(warmth)))
+    for name, pb, pw in PRESETS:
+        if b == pb and w == pw:
+            return name
+    return None
+
+
+def mode_from_warmth(warmth: int) -> str:
+    """warmth == 0 → Day; any warmth → Night."""
+    w = max(0, min(100, int(warmth)))
+    return "Day" if w == 0 else "Night"
+
 
 # ─── GLOBAL HOTKEYS (Win32 RegisterHotKey) ───────────────────────────────────
 # RegisterHotKey is OS-owned system state: it survives sleep/resume and is not
@@ -78,6 +114,28 @@ def _build_hotkey_table(on_brighter, on_dimmer):
 SETTINGS_DIR = os.path.join(os.environ.get("APPDATA", ""), "NvidiaBrightnessTray")
 SETTINGS_PATH = os.path.join(SETTINGS_DIR, "settings.json")
 _settings_lock = threading.RLock()
+
+# ─── CONSOLE LOGGING ──────────────────────────────────────────────────────────
+# pythonw has no console; pytest stdout is usually not a tty. Gate prints so
+# pythonw stays silent and interactive `python` still shows diagnostics.
+
+def _console_attached() -> bool:
+    try:
+        return sys.stdout is not None and sys.stdout.isatty()
+    except Exception:
+        return False
+
+
+def _log(msg: str) -> None:
+    if _console_attached():
+        print(msg)
+
+
+def _log_exc(prefix: str, exc: BaseException) -> None:
+    if _console_attached():
+        print(f"{prefix}: {exc}")
+
+
 _instance_mutex = None
 
 # ─── GAMMA / BRIGHTNESS VIA GDI ──────────────────────────────────────────────
@@ -108,14 +166,16 @@ def _compute_ramp(brightness_pct: int, warmth_pct: int = 0) -> bytes:
     green_scale = 1.0 - 0.20 * (warmth_pct / 100.0)
     blue_scale = 1.0 - 0.55 * (warmth_pct / 100.0)
     channel_scales = (1.0, green_scale, blue_scale)  # R, G, B order
-    # Ramp is 3 channels × 256 × 2 bytes (little-endian uint16)
-    data = b""
+    buf = array.array("H")
     for cs in channel_scales:
         for i in range(256):
-            val = int(i * b_scale * cs * 257)   # 257 = 65535/255
-            val = max(0, min(65535, val))
-            data += struct.pack("<H", val)
-    return data
+            val = int(i * b_scale * cs * 257)  # 257 = 65535/255
+            if val < 0:
+                val = 0
+            elif val > 65535:
+                val = 65535
+            buf.append(val)
+    return buf.tobytes()
 
 def set_brightness(brightness_pct: int, warmth_pct: int = 0) -> bool:
     """Apply brightness + warmth via GDI gamma ramp. Returns True on success."""
@@ -141,7 +201,8 @@ def _load_settings(default_brightness: int = 91, default_warmth: int = 0):
             b = int(data.get("brightness", default_brightness))
             w = int(data.get("warmth", default_warmth))
             return max(10, min(100, b)), max(0, min(100, w))
-        except Exception:
+        except Exception as e:
+            _log_exc("settings load failed", e)
             return default_brightness, default_warmth
 
 
@@ -152,7 +213,8 @@ def _write_settings_raw_unlocked(data: dict) -> None:
         with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(data, f)
         os.replace(temp_path, SETTINGS_PATH)
-    except Exception:
+    except Exception as e:
+        _log_exc("settings write failed", e)
         try:
             os.remove(temp_path)
         except OSError:
@@ -170,18 +232,13 @@ def _save_settings(brightness: int, warmth: int) -> None:
 
 def _make_tray_icon_image(brightness: int, warmth: int = 0) -> "Image.Image":
     """
-    Generate the 64×64 tray icon.
-
-    - Large brightness percentage as primary signal (legacy behavior preserved).
-    - Thin amber bar at bottom appears only when warmth > 0 (secondary, calm indicator).
-    - Number color warms slightly toward amber as warmth increases.
-    Pure function — no side effects, fully unit-testable.
+    64×64 tray icon: sun when warmth==0 (Day mode), moon when warmth!=0 (Night).
+    No percentage digits. Brightness does not choose the glyph.
     """
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # Dark rounded background with subtle border for polish
     draw.rounded_rectangle(
         [1, 1, 62, 62],
         radius=11,
@@ -190,41 +247,35 @@ def _make_tray_icon_image(brightness: int, warmth: int = 0) -> "Image.Image":
         width=1,
     )
 
-    # Brightness number (tuned size for good legibility at tray scale)
-    try:
-        font = ImageFont.truetype("arialbd.ttf", 28)
-    except Exception:
-        try:
-            font = ImageFont.truetype("arial.ttf", 28)
-        except Exception:
-            font = ImageFont.load_default()
+    mode = mode_from_warmth(warmth)
+    cx, cy = 32, 32
 
-    text = str(brightness)
-    bbox = draw.textbbox((0, 0), text, font=font)
-    tw = bbox[2] - bbox[0]
-    th = bbox[3] - bbox[1]
-    tx = (size - tw) // 2 - bbox[0]
-    ty = (size - th) // 2 - bbox[1] - 2  # minor optical centering adjustment
-
-    # Gentle color shift toward warm amber as warmth rises (secondary cue)
-    r = int(90 + (warmth * 0.85))
-    g = int(215 - (warmth * 0.65))
-    number_color = (max(60, min(255, r)), max(110, min(255, g)), 70, 255)
-    draw.text((tx, ty), text, fill=number_color, font=font)
-
-    # Warmth indicator — thin bottom bar, only visible when active
-    if warmth > 0:
-        bar_y = 52
-        bar_h = 5
-        track_color = (18, 18, 18, 255)
-        fill_color = (255, 165, 50, 255)  # warm amber
-
-        draw.rounded_rectangle([6, bar_y, 57, bar_y + bar_h], radius=2, fill=track_color)
-        fill_w = int((warmth / 100.0) * 51)
-        if fill_w > 2:
-            draw.rounded_rectangle([6, bar_y, 6 + fill_w, bar_y + bar_h], radius=2, fill=fill_color)
+    if mode == "Day":
+        # Cool sun disk + short rays
+        sun = (255, 220, 90, 255)
+        ray = (255, 200, 70, 255)
+        radius = 12
+        draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=sun)
+        for ang_deg in range(0, 360, 45):
+            ang = math.radians(ang_deg)
+            x0 = cx + int(math.cos(ang) * (radius + 3))
+            y0 = cy + int(math.sin(ang) * (radius + 3))
+            x1 = cx + int(math.cos(ang) * (radius + 10))
+            y1 = cy + int(math.sin(ang) * (radius + 10))
+            draw.line([(x0, y0), (x1, y1)], fill=ray, width=3)
+    else:
+        # Amber crescent: full moon disk minus offset disk
+        moon = (255, 190, 90, 255)
+        radius = 14
+        draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=moon)
+        # Cutout toward upper-right to form crescent
+        cut = (26, 26, 26, 245)
+        ox, oy = cx + 6, cy - 4
+        cr = 12
+        draw.ellipse([ox - cr, oy - cr, ox + cr, oy + cr], fill=cut)
 
     return img
+
 
 
 # ─── POWER RESUME HANDLING (RE-APPLY GAMMA RAMP) ──────────────────────────────
@@ -371,7 +422,7 @@ def _start_power_event_listener(on_resume_callback, hotkey_table=None):
             if user32.RegisterHotKey(hwnd, hk_id, mods, vk):
                 registered.append(hk_id)
         if hotkey_table:
-            print(f"Hotkeys registered: {len(registered)}/{len(hotkey_table)} combos")
+            _log(f"Hotkeys registered: {len(registered)}/{len(hotkey_table)} combos")
 
         try:
             msg_obj = MSG()
@@ -407,7 +458,7 @@ def _enable_system_theme_menus() -> None:
         flush_menu_themes.restype = None
         flush_menu_themes()
     except Exception as e:
-        print(f"Could not enable system-theme menus: {e}")
+        _log_exc("Could not enable system-theme menus", e)
 
 
 # ─── TRAY ICON ────────────────────────────────────────────────────────────────
@@ -434,14 +485,16 @@ class BrightnessApp:
                     warmth = self.warmth
                     self._last_apply_ok = set_brightness(brightness, warmth)
                     if self._last_apply_ok:
+                        mode = mode_from_warmth(warmth)
                         self.icon.title = (
-                            f"NVIDIA Brightness: {brightness}% · warm {warmth}% ✓"
+                            f"{mode} · {brightness}% · warm {warmth}% ✓"
                         )
                         return
                 time.sleep(0.5)
             with self._state_lock:
+                mode = mode_from_warmth(self.warmth)
                 self.icon.title = (
-                    f"NVIDIA Brightness: {self.brightness}% · "
+                    f"{mode} · {self.brightness}% · "
                     f"warm {self.warmth}% ✗ GDI failed"
                 )
         finally:
@@ -457,7 +510,7 @@ class BrightnessApp:
         def on_quit(icon, item):
             icon.stop()
 
-        BRIGHTNESS_STEPS = list(range(100, 0, -10))  # 100,90,...,10
+        BRIGHTNESS_STEPS = list(range(100, 0, -10))
         WARMTH_PRESETS = [("Off", 0), ("Low", 25), ("Medium", 50),
                           ("High", 75), ("Max", 100)]
 
@@ -467,42 +520,74 @@ class BrightnessApp:
         def make_w_handler(val):
             return lambda i, it: self._apply(warmth=val)
 
+        def make_preset_handler(b, w):
+            return lambda i, it: self._apply(brightness=b, warmth=w)
+
         brightness_items = [
-            item(f"{v}%", make_b_handler(v),
-                 checked=lambda it, v=v: round(self.brightness / 10) * 10 == v,
-                 radio=True)
+            item(
+                f"{v}%",
+                make_b_handler(v),
+                checked=lambda it, v=v: nearest_brightness_step(self.brightness) == v,
+                radio=True,
+            )
             for v in BRIGHTNESS_STEPS
         ]
         warmth_items = [
-            item(f"{label} ({v}%)", make_w_handler(v),
-                 checked=lambda it, v=v: self.warmth == v,
-                 radio=True)
+            item(
+                f"{label} ({v}%)",
+                make_w_handler(v),
+                checked=lambda it, v=v: self.warmth == v,
+                radio=True,
+            )
             for label, v in WARMTH_PRESETS
+        ]
+        preset_items = [
+            item(
+                name,
+                make_preset_handler(pb, pw),
+                checked=lambda it, n=name: matching_preset(self.brightness, self.warmth) == n,
+                radio=True,
+            )
+            for name, pb, pw in PRESETS
         ]
 
         menu = pystray.Menu(
             item("☀ Brightness", pystray.Menu(*brightness_items)),
             item("🌅 Warmth", pystray.Menu(*warmth_items)),
             pystray.Menu.SEPARATOR,
-            item(lambda _: f"Current: {self.brightness}% · warm {self.warmth}%",
-                 lambda i, it: None, enabled=False),
+            *preset_items,
+            pystray.Menu.SEPARATOR,
+            item(
+                lambda _: f"Current: {self.brightness}% · warm {self.warmth}%",
+                lambda i, it: None,
+                enabled=False,
+            ),
             pystray.Menu.SEPARATOR,
             item("Brighter  (Ctrl+Alt +)", lambda i, it: self._step(+STEP)),
             item("Dimmer    (Ctrl+Alt -)", lambda i, it: self._step(-STEP)),
-            item("Reset display (100%, no warmth)",
-                 lambda i, it: self._apply(brightness=100, warmth=0)),
+            item(
+                "Reset display (100%, no warmth)",
+                lambda i, it: self._apply(brightness=100, warmth=0),
+            ),
             pystray.Menu.SEPARATOR,
-            item("Start with Windows", self._toggle_autostart,
-                 checked=lambda it: is_autostart_enabled()),
+            item(
+                "Start with Windows",
+                self._toggle_autostart,
+                checked=lambda it: is_autostart_enabled(),
+            ),
+            # default=True → Windows left-click activates this action
+            item(
+                "Toggle Day/Night",
+                self._toggle_day_night,
+                default=True,
+                visible=False,
+            ),
             item("Quit", on_quit),
         )
 
-        return pystray.Icon(
-            "nvidia_brightness",
-            img,
-            f"NVIDIA Brightness: {self.brightness}% · warm {self.warmth}%",
-            menu,
-        )
+        mode = mode_from_warmth(self.warmth)
+        title = f"{mode} · {self.brightness}% · warm {self.warmth}%"
+        return pystray.Icon("nvidia_brightness", img, title, menu)
 
     def _apply(self, brightness=None, warmth=None):
         with self._state_lock:
@@ -516,13 +601,25 @@ class BrightnessApp:
     def _commit_state_locked(self):
         _save_settings(self.brightness, self.warmth)
         status = "✓" if self._last_apply_ok else "✗ GDI failed"
+        mode = mode_from_warmth(self.warmth)
         self.icon.icon = self._make_icon_image(self.brightness, self.warmth)
-        self.icon.title = f"NVIDIA Brightness: {self.brightness}% · warm {self.warmth}% {status}"
+        self.icon.title = (
+            f"{mode} · {self.brightness}% · warm {self.warmth}% {status}"
+        )
         try:
             self.icon.update_menu()
         except Exception:
             pass
         print(f"Brightness → {self.brightness}%  Warmth → {self.warmth}% ({status})")
+
+    def _toggle_day_night(self, icon=None, item=None):
+        """Left-click / default action: jump to full Day or Night preset."""
+        with self._state_lock:
+            warmth = self.warmth
+        if mode_from_warmth(warmth) == "Night":
+            self._apply(brightness=100, warmth=0)
+        else:
+            self._apply(brightness=80, warmth=25)
 
     def _step(self, delta: int):
         with self._state_lock:
@@ -618,9 +715,9 @@ def enable_autostart() -> None:
         import subprocess
         subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True,
                        capture_output=True)
-        print(f"Auto-start enabled: {lnk_path}")
+        _log(f"Auto-start enabled: {lnk_path}")
     except Exception as e:
-        print(f"Could not enable auto-start: {e}")
+        _log_exc("Could not enable auto-start", e)
 
 
 def disable_autostart() -> None:
@@ -629,9 +726,9 @@ def disable_autostart() -> None:
     try:
         if os.path.exists(lnk_path):
             os.remove(lnk_path)
-            print(f"Auto-start disabled: {lnk_path}")
+            _log(f"Auto-start disabled: {lnk_path}")
     except Exception as e:
-        print(f"Could not disable auto-start: {e}")
+        _log_exc("Could not disable auto-start", e)
 
 
 if __name__ == "__main__":

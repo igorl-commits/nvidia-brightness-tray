@@ -15,6 +15,8 @@ an actual sleep/resume cycle):
 These must be verified manually on the machine.
 """
 
+import sys, os
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import nvidia_brightness_tray as app
 
 

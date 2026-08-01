@@ -4,7 +4,9 @@ A lightweight Windows system-tray app to control display **brightness** and **co
 
 ## Features
 
-- **Tray icon** showing the current brightness level as a number.
+- **Day / Night presets** — Day is 100% brightness with no warmth; Night is 80% brightness with 25% warmth.
+- **Sun / moon tray icon** — sun when warmth is 0; moon when warmth is not 0. Exact numbers live in the tooltip and menu status line only.
+- **Left-click toggle** — switches Day ↔ Night from the current warmth mode.
 - **Brightness control** in 10% steps via the menu and global hotkeys.
 - **Warmth (color temperature)** — reduce blue light with an amber tint using five presets. Independent of brightness.
 - **Global hotkeys** — `Ctrl+Alt +` brighter, `Ctrl+Alt -` dimmer. Registered via the Win32 `RegisterHotKey` API, so they keep working after the machine sleeps and wakes.
@@ -15,7 +17,7 @@ A lightweight Windows system-tray app to control display **brightness** and **co
 
 ## Screenshots
 
-Tray icon showing the current brightness level, with status tooltip:
+Tray icon (sun or moon) with status tooltip:
 
 ![Tray icon and tooltip](assets/tray-icon.png)
 
@@ -42,12 +44,16 @@ python  nvidia_brightness_tray.py   # with console logs (debugging)
 
 ## Usage
 
-Right-click the tray icon:
+**Left-click** the tray icon to toggle Day ↔ Night.
+
+**Right-click** the tray icon for the full menu:
 
 | Menu item | Action |
 |-----------|--------|
 | ☀ Brightness ▸ | Pick a level, 100% down to 10% in 10% steps |
 | 🌅 Warmth ▸ | Off / Low / Medium / High / Max |
+| Day | Apply 100% brightness, 0% warmth (checked on exact match) |
+| Night | Apply 80% brightness, 25% warmth (checked on exact match) |
 | Current: N% · warm N% | Status (read-only) |
 | Brighter / Dimmer | Step brightness (same as hotkeys) |
 | Reset display | 100% brightness, no warmth |
@@ -55,6 +61,8 @@ Right-click the tray icon:
 | Quit | Exit |
 
 **Hotkeys:** `Ctrl+Alt +` (brighter), `Ctrl+Alt -` (dimmer).
+
+There is no slider window. Fine control uses the Brightness and Warmth submenus (and the brighter/dimmer hotkeys).
 
 ## Auto-start
 
@@ -69,17 +77,17 @@ It is created automatically on first run and can be toggled off from the menu. O
 ## How it works
 
 - **Gamma ramp** — `_compute_ramp(brightness, warmth)` builds a 3×256 16-bit gamma table. Red is left linear; green and blue are scaled down as warmth rises (blue most), producing the amber tint. Applied with GDI `SetDeviceGammaRamp` on the primary display.
+- **Mode / icon** — `mode_from_warmth(warmth)` is Day when warmth is 0 and Night otherwise. The tray draws a sun or moon from that mode; brightness does not pick the glyph.
 - **Settings** — saved to `%APPDATA%\NvidiaBrightnessTray\settings.json` as `{ "brightness", "warmth" }`. Loaded and applied on startup.
 - **Power/display events** — a hidden message window listens for `WM_POWERBROADCAST` (resume) and `WM_DISPLAYCHANGE`, re-applying the current ramp so it isn't lost after sleep or fullscreen games.
 - **Hotkeys** — registered with `RegisterHotKey` on that same hidden window's thread; each combo posts `WM_HOTKEY` to the message loop. Unlike a low-level keyboard hook (which Windows silently tears down across suspend/resume), `RegisterHotKey` is OS-owned and keeps firing after the machine wakes.
 
 ## Development
 
-Pure logic (gamma math, settings load/save, hotkey dispatch table) is unit-tested:
+Pure logic (gamma math, presets/mode, settings load/save, hotkey dispatch table, icon pixels) is unit-tested:
 
 ```
-python -m pytest tests/test_brightness_logic.py -v
-python test_hotkeys.py
+python -m pytest -v
 ```
 
 GUI, GDI gamma calls, tray icon, live `RegisterHotKey`/`WM_HOTKEY` delivery, and OS power/display events require a real display and a real sleep/resume cycle — these are verified manually.
