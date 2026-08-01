@@ -107,7 +107,7 @@ def _nonzero_alpha_bbox(img):
 def test_tray_icon_day_and_night_differ():
     day = app._make_tray_icon_image(100, 0)
     night = app._make_tray_icon_image(80, 25)
-    assert list(day.getdata()) != list(night.getdata())
+    assert list(day.get_flattened_data()) != list(night.get_flattened_data())
 
 
 def test_tray_icon_any_warmth_matches_night_glyph_family():
@@ -117,8 +117,8 @@ def test_tray_icon_any_warmth_matches_night_glyph_family():
     day = app._make_tray_icon_image(50, 0)
     # Both warm icons identical in glyph (brightness must not change which glyph;
     # if lightness tweak exists they may differ slightly — require both != day).
-    assert list(w1.getdata()) != list(day.getdata())
-    assert list(w2.getdata()) != list(day.getdata())
+    assert list(w1.get_flattened_data()) != list(day.get_flattened_data())
+    assert list(w2.get_flattened_data()) != list(day.get_flattened_data())
 
 
 def test_tray_icon_has_visible_glyph():
