@@ -43,6 +43,37 @@ except ImportError:
 
 STEP = 10
 
+PRESETS = (
+    ("Day", 100, 0),
+    ("Night", 80, 25),
+)
+
+
+def nearest_brightness_step(brightness: int, step: int = STEP) -> int:
+    """Clamp brightness to 10..100, snap to nearest step for menu radios."""
+    b = max(10, min(100, int(brightness)))
+    step = max(1, int(step))
+    # Snap within 10..100 inclusive
+    snapped = int(round(b / step) * step)
+    return max(10, min(100, snapped))
+
+
+def matching_preset(brightness: int, warmth: int):
+    """Exact pair match → 'Day' / 'Night' / None."""
+    b = max(10, min(100, int(brightness)))
+    w = max(0, min(100, int(warmth)))
+    for name, pb, pw in PRESETS:
+        if b == pb and w == pw:
+            return name
+    return None
+
+
+def mode_from_warmth(warmth: int) -> str:
+    """warmth == 0 → Day; any warmth → Night."""
+    w = max(0, min(100, int(warmth)))
+    return "Day" if w == 0 else "Night"
+
+
 # ─── GLOBAL HOTKEYS (Win32 RegisterHotKey) ───────────────────────────────────
 # RegisterHotKey is OS-owned system state: it survives sleep/resume and is not
 # subject to the low-level-hook timeout teardown that breaks `keyboard`-style

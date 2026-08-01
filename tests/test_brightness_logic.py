@@ -107,3 +107,38 @@ def test_tray_icon_no_warmth_bar_when_zero():
     r, g, b, a = px[32, 54]
     brightness = (r + g + b) / 3
     assert brightness < 50, f"Expected dark bar area, got brightness {brightness}"
+
+
+# ─── PRESETS / MODE ──────────────────────────────────────────────────────────
+
+def test_presets_locked_values():
+    assert app.PRESETS == (
+        ("Day", 100, 0),
+        ("Night", 80, 25),
+    )
+
+
+def test_nearest_brightness_step():
+    assert app.nearest_brightness_step(47) == 50
+    assert app.nearest_brightness_step(44) == 40
+    assert app.nearest_brightness_step(100) == 100
+    assert app.nearest_brightness_step(10) == 10
+    assert app.nearest_brightness_step(1) == 10
+    assert app.nearest_brightness_step(200) == 100
+
+
+def test_matching_preset_exact_only():
+    assert app.matching_preset(100, 0) == "Day"
+    assert app.matching_preset(80, 25) == "Night"
+    assert app.matching_preset(80, 0) is None
+    assert app.matching_preset(100, 25) is None
+    assert app.matching_preset(70, 0) is None
+
+
+def test_mode_from_warmth():
+    assert app.mode_from_warmth(0) == "Day"
+    assert app.mode_from_warmth(1) == "Night"
+    assert app.mode_from_warmth(25) == "Night"
+    assert app.mode_from_warmth(100) == "Night"
+    assert app.mode_from_warmth(-5) == "Day"   # clamp to 0
+    assert app.mode_from_warmth(999) == "Night"  # clamp to 100
