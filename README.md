@@ -1,4 +1,4 @@
-# NVIDIA Brightness Tray
+﻿# NVIDIA Brightness Tray
 
 A lightweight Windows system-tray app to control display **brightness** and **color temperature (warmth)** — no NVIDIA Control Panel needed. Adjustments are applied at the driver level via the GDI gamma ramp (`SetDeviceGammaRamp`), the same mechanism the Control Panel's brightness slider uses.
 
@@ -98,4 +98,4 @@ GUI, GDI gamma calls, tray icon, live `RegisterHotKey`/`WM_HOTKEY` delivery, and
 
 ## License
 
-[MIT](LICENSE) © igorl-commits
+[MITNC-1.0](LICENSE) © igorl-commits
