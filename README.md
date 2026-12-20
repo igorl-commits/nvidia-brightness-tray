@@ -21,6 +21,10 @@ Tray icon (sun or moon) with status tooltip:
 
 ![Tray icon and tooltip](assets/tray-icon.png)
 
+Right-click tray menu:
+
+![Right-click tray menu](assets/menu.png)
+
 ## Requirements
 
 - Windows
